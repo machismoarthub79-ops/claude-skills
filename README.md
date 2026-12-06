@@ -1,0 +1,82 @@
+# claude-skills
+
+Reusable [Claude](https://claude.ai) skills. Each skill lives in its own folder under `skills/`, with a `SKILL.md` and any scripts it needs.
+
+## Skills
+
+| Skill | What it does |
+|-------|--------------|
+| [image-upscaler](skills/image-upscaler) | Upscale images 2x / 3x / 4x with AI super-resolution (EDSR / FSRCNN via OpenCV). Keeps transparency, can hit an exact width or height. |
+
+## Install
+
+### Claude Code
+
+Copy the skill folder into your personal skills folder or into a project:
+
+```bash
+git clone https://github.com/machismoarthub79-ops/claude-skills
+cp -r claude-skills/skills/image-upscaler ~/.claude/skills/          # all projects
+# or
+cp -r claude-skills/skills/image-upscaler <your-project>/.claude/skills/   # one project
+```
+
+### claude.ai / Claude app
+
+Zip the skill folder, then upload it as a skill in Settings (if your plan or organization allows custom skills):
+
+```bash
+cd claude-skills/skills
+zip -r image-upscaler.zip image-upscaler
+```
+
+## image-upscaler
+
+### Use
+
+Attach images in chat or point Claude at a folder, then ask, for example:
+
+- "upscale this image to 4x"
+- "upscale all photos in this folder 2x"
+- "make this 4000px wide"
+
+Or run the scripts yourself:
+
+```bash
+bash skills/image-upscaler/scripts/setup.sh          # install deps + download models to ~/sr_models
+python3 skills/image-upscaler/scripts/upscale.py photo.png --scale 4 --out out
+```
+
+Options:
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--scale` | `4` | `2`, `3` or `4` |
+| `--model` | `auto` | `edsr` (best, slow), `fsrcnn` (fast), `auto` = EDSR up to 0.5 MP, FSRCNN above |
+| `--out` | `out` | output folder; files are named `<name>_x<scale>.<ext>` |
+| `--width` / `--height` | none | resize to an exact size after upscaling (keeps ratio if only one is set) |
+| `--models` | `~/sr_models` | folder holding the `.pb` model files |
+
+### Requirements
+
+- Python 3.9+
+- `opencv-contrib-python-headless<5` and `pillow` (installed by `setup.sh`). OpenCV 5.x can't load these model files.
+- Network access to `raw.githubusercontent.com` for the one-time model download (EDSR ~38 MB per scale).
+
+### Speed (CPU)
+
+- FSRCNN: a few seconds per image.
+- EDSR: about 4 minutes for an 840x560 image at 4x. Time grows with pixel count.
+
+### Credits
+
+Model weights are downloaded at setup time, not stored in this repo:
+
+- EDSR: [Saafke/EDSR_Tensorflow](https://github.com/Saafke/EDSR_Tensorflow)
+- FSRCNN: [Saafke/FSRCNN_Tensorflow](https://github.com/Saafke/FSRCNN_Tensorflow)
+
+Check those repos for their license terms before redistributing the models.
+
+## License
+
+[MIT](LICENSE)
