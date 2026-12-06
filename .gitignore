@@ -1,0 +1,7 @@
+# model weights are downloaded by setup.sh, never committed
+*.pb
+out/
+*.zip
+*.skill
+__pycache__/
+.DS_Store
