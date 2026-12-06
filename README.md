@@ -7,6 +7,7 @@ Reusable [Claude](https://claude.ai) skills. Each skill lives in its own folder 
 | Skill | What it does |
 |-------|--------------|
 | [image-upscaler](skills/image-upscaler) | Upscale images 2x / 3x / 4x with AI super-resolution (EDSR / FSRCNN via OpenCV). Keeps transparency, can hit an exact width or height. |
+| [caveman-talk](skills/caveman-talk) | Terse caveman-style replies that cut output tokens. Code, paths, numbers and tech terms stay exact. |
 
 ## Install
 
@@ -76,6 +77,19 @@ Model weights are downloaded at setup time, not stored in this repo:
 - FSRCNN: [Saafke/FSRCNN_Tensorflow](https://github.com/Saafke/FSRCNN_Tensorflow)
 
 Check those repos for their license terms before redistributing the models.
+
+## caveman-talk
+
+### Use
+
+Say "talk like a caveman" or "caveman mode" (or set it as a standing preference). Say "ultra" for extra abbreviation, "normal talk" to stop.
+
+### What it does
+
+- Answer first: no preamble, recap or filler.
+- Drops articles, hedges and pleasantries; uses fragments and symbols (`→`, `=`, `+`).
+- Keeps code, commands, paths, errors, numbers and tech terms unchanged.
+- Switches to full clarity for safety warnings and irreversible steps.
 
 ## License
 
