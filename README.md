@@ -40,6 +40,7 @@ Attach images in chat or point Claude at a folder, then ask, for example:
 - "upscale this image to 4x"
 - "upscale all photos in this folder 2x"
 - "make this 4000px wide"
+- "upscale and sharpen this logo strongly"
 
 Or run the scripts yourself:
 
@@ -56,7 +57,20 @@ Options:
 | `--model` | `auto` | `edsr` (best, slow), `fsrcnn` (fast), `auto` = EDSR up to 0.5 MP, FSRCNN above |
 | `--out` | `out` | output folder; files are named `<name>_x<scale>.<ext>` |
 | `--width` / `--height` | none | resize to an exact size after upscaling (keeps ratio if only one is set) |
+| `--sharpen` | `medium` | unsharp mask after upscaling: `none`, `light` (faces, noisy photos), `medium`, `strong` (text, line art, logos) |
 | `--models` | `~/sr_models` | folder holding the `.pb` model files |
+
+### Sample
+
+[Input](docs/image-upscaler/cat-original.jpg): a 740x673 JPEG. Output: 2960x2692 (4x, EDSR, default `medium` sharpen), in about 2.5 minutes on CPU.
+
+Face crop, plain bicubic 4x enlargement (left) vs. image-upscaler 4x + `medium` sharpen (right):
+
+![Bicubic 4x vs image-upscaler 4x with medium sharpen](docs/image-upscaler/cat-before-after.jpg)
+
+Same crop at each `--sharpen` level: `none` | `light` | `medium` | `strong`. `strong` adds halos around the ears on a photo like this, so keep it for text, logos and line art.
+
+![Sharpen levels none, light, medium, strong](docs/image-upscaler/cat-sharpen-levels.jpg)
 
 ### Requirements
 
