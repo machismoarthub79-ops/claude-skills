@@ -40,6 +40,7 @@ Attach images in chat or point Claude at a folder, then ask, for example:
 - "upscale this image to 4x"
 - "upscale all photos in this folder 2x"
 - "make this 4000px wide"
+- "upscale and sharpen this logo strongly"
 
 Or run the scripts yourself:
 
@@ -56,6 +57,7 @@ Options:
 | `--model` | `auto` | `edsr` (best, slow), `fsrcnn` (fast), `auto` = EDSR up to 0.5 MP, FSRCNN above |
 | `--out` | `out` | output folder; files are named `<name>_x<scale>.<ext>` |
 | `--width` / `--height` | none | resize to an exact size after upscaling (keeps ratio if only one is set) |
+| `--sharpen` | `medium` | unsharp mask after upscaling: `none`, `light` (faces, noisy photos), `medium`, `strong` (text, line art, logos) |
 | `--models` | `~/sr_models` | folder holding the `.pb` model files |
 
 ### Requirements
