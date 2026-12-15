@@ -60,6 +60,18 @@ Options:
 | `--sharpen` | `medium` | unsharp mask after upscaling: `none`, `light` (faces, noisy photos), `medium`, `strong` (text, line art, logos) |
 | `--models` | `~/sr_models` | folder holding the `.pb` model files |
 
+### Sample
+
+[Input](docs/image-upscaler/cat-original.jpg): a 740x673 JPEG. Output: 2960x2692 (4x, EDSR, default `medium` sharpen), in about 2.5 minutes on CPU.
+
+Face crop, plain bicubic 4x enlargement (left) vs. image-upscaler 4x + `medium` sharpen (right):
+
+![Bicubic 4x vs image-upscaler 4x with medium sharpen](docs/image-upscaler/cat-before-after.jpg)
+
+Same crop at each `--sharpen` level: `none` | `light` | `medium` | `strong`. `strong` adds halos around the ears on a photo like this, so keep it for text, logos and line art.
+
+![Sharpen levels none, light, medium, strong](docs/image-upscaler/cat-sharpen-levels.jpg)
+
 ### Requirements
 
 - Python 3.9+
