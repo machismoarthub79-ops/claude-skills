@@ -47,6 +47,7 @@ Or run the scripts yourself:
 ```bash
 bash skills/image-upscaler/scripts/setup.sh          # install deps + download models to ~/sr_models
 bash skills/image-upscaler/scripts/setup.sh --realesrgan   # optional: also add the free Real-ESRGAN models (adds fine detail)
+bash skills/image-upscaler/scripts/setup.sh --faces        # optional: also add free GFPGAN face restoration
 python3 skills/image-upscaler/scripts/upscale.py photo.png --scale 4 --out out
 ```
 
@@ -56,6 +57,7 @@ Options:
 |------|---------|---------|
 | `--scale` | `4` | `2`, `3` or `4` |
 | `--model` | `auto` | `realesrgan` (adds fine detail, best), `realesrgan-fast` (~15x faster), `edsr` (restores only, slow), `fsrcnn` (fast). `auto` = best model up to 0.5 MP, fast model above; uses Real-ESRGAN if installed, else EDSR/FSRCNN |
+| `--faces` | off | find human faces and rebuild them with GFPGAN (eyes, teeth, skin). Needs `setup.sh --faces`. Prints `faces=N` per image |
 | `--out` | `out` | output folder; files are named `<name>_x<scale>.<ext>` |
 | `--width` / `--height` | none | resize to an exact size after upscaling (keeps ratio if only one is set) |
 | `--sharpen` | `auto` | unsharp mask after upscaling: `none`, `light`, `medium`, `strong` (text, line art, logos). `auto` = `medium` for EDSR/FSRCNN, `light` for Real-ESRGAN (it is already crisp) |
@@ -81,11 +83,24 @@ EDSR and FSRCNN only sharpen what is already in the photo. Real-ESRGAN is a free
 
 Note: the added texture is invented, not recovered. Fine for looks, not for evidence, documents or ID photos. Real-ESRGAN runs on CPU, no credits and no API key. `setup.sh --realesrgan` installs PyTorch (about 4 GB of pip packages, because PyPI builds bundle CUDA) and two weight files (about 70 MB) from GitHub releases.
 
+### Face restoration (GFPGAN)
+
+Plain upscalers turn small or blurry faces into wax. `--faces` finds each human face (OpenCV YuNet detector), rebuilds it with the free GFPGAN v1.4 model, then blends it back into the upscaled image with the original colours. Images without faces are left exactly as they were. Left: Real-ESRGAN alone. Right: with `--faces` (test photo: 256x256 JPEG of a public-domain NASA portrait, 4x):
+
+![Real-ESRGAN alone vs with --faces](docs/image-upscaler/face-before-after.jpg)
+
+```bash
+bash skills/image-upscaler/scripts/setup.sh --faces        # PyTorch (shared with Real-ESRGAN) + GFPGAN ~350 MB + detector ~230 KB
+python3 skills/image-upscaler/scripts/upscale.py portrait.jpg --scale 4 --faces --out out
+```
+
+The rebuilt face is the model's best guess, so eyes, teeth and skin can differ from the real person. Fine for looks, not for ID photos, evidence or documents. Works with any `--model`. About 1-3 s per face on CPU.
+
 ### Requirements
 
 - Python 3.9+
 - `opencv-contrib-python-headless<5` and `pillow` (installed by `setup.sh`). OpenCV 5.x can't load these model files.
-- Network access to `raw.githubusercontent.com` for the one-time model download (EDSR ~38 MB per scale). With `--realesrgan` also `github.com` release downloads and PyPI.
+- Network access to `raw.githubusercontent.com` for the one-time model download (EDSR ~38 MB per scale). With `--realesrgan` or `--faces` also `github.com` release downloads, `media.githubusercontent.com` (face detector) and PyPI.
 
 ### Speed (CPU)
 

@@ -4,10 +4,13 @@
 Models: EDSR / FSRCNN (OpenCV dnn_superres, restore only) and Real-ESRGAN
 (PyTorch, also paints in believable fine detail such as fur, skin, fabric).
 
+Optional --faces: finds human faces (OpenCV YuNet) and rebuilds them with GFPGAN
+(eyes, teeth, skin), blended back into the upscaled image.
+
 Usage:
     python3 upscale.py IMG [IMG ...] [--scale 2|3|4]
                        [--model auto|edsr|fsrcnn|realesrgan|realesrgan-fast]
-                       [--sharpen auto|none|light|medium|strong]
+                       [--sharpen auto|none|light|medium|strong] [--faces]
                        [--out DIR] [--width PX] [--height PX] [--models DIR]
 """
 import argparse
@@ -26,6 +29,13 @@ GAN_MODELS = {
     "realesrgan-fast": "realesr-general-x4v3.pth",  # ~5 s per 0.5 MP on CPU, slightly less smooth
 }
 GAN_TILE, GAN_PAD = 384, 16  # tiled inference keeps RAM flat on big images
+
+# Face restoration: GFPGAN v1.4 weights + OpenCV YuNet face detector.
+FACE_NET = "GFPGANv1.4.pth"
+FACE_DET = "face_detection_yunet_2023mar.onnx"
+# FFHQ 512x512 template for the 5 landmarks (eye, eye, nose, mouth corner, mouth corner).
+FACE_TEMPLATE = np.array([[192.98138, 239.94708], [318.90277, 240.1936], [256.63416, 314.01935],
+                          [201.26117, 371.41043], [313.08905, 371.15118]], np.float32)
 
 # Unsharp mask presets: (radius px, percent, threshold). Applied after upscale + resize.
 SHARPEN = {
@@ -79,6 +89,65 @@ def gan_upsample(model, rgb):
     return (out[0].permute(1, 2, 0).numpy() * 255).round().astype("uint8")
 
 
+def faces_ready(models_dir):
+    try:
+        import spandrel  # noqa: F401
+        import torch  # noqa: F401
+    except ImportError:
+        return False
+    return all(os.path.isfile(os.path.join(models_dir, f)) for f in (FACE_NET, FACE_DET))
+
+
+def restore_faces(net, detector, src_bgr, out_bgr):
+    """Rebuild every face found in src_bgr (small original) inside out_bgr (upscaled).
+
+    Per face: align to the 512x512 FFHQ template, run GFPGAN, keep its detail but take the
+    low-frequency colour from the original crop (no grey patch), blend back with a soft
+    face-shaped mask. Only a box around each face is touched. Returns (image, face_count).
+    """
+    import torch
+
+    sh, sw = src_bgr.shape[:2]
+    oh, ow = out_bgr.shape[:2]
+    detector.setInputSize((sw, sh))
+    _, found = detector.detect(src_bgr)
+    if found is None:
+        return out_bgr, 0
+
+    mask = np.zeros((512, 512), np.float32)
+    cv2.ellipse(mask, (256, 282), (168, 215), 0, 0, 360, 1, -1)
+    mask = cv2.GaussianBlur(mask, (0, 0), 18)[:, :, None]
+    corners = np.array([[0, 0], [512, 0], [512, 512], [0, 512]], np.float32)
+
+    out = out_bgr.copy()
+    for f in found:
+        lm = f[4:14].reshape(5, 2).astype(np.float32) * np.array([ow / sw, oh / sh], np.float32)
+        M, _ = cv2.estimateAffinePartial2D(lm, FACE_TEMPLATE, method=cv2.LMEDS)
+        if M is None:
+            continue
+        crop = cv2.warpAffine(out_bgr, M, (512, 512), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT101)
+        x = torch.from_numpy(crop[:, :, ::-1].copy()).float().div(255).permute(2, 0, 1)[None]
+        with torch.inference_mode():
+            y = net((x - 0.5) / 0.5)
+        r = ((y[0].clamp(-1, 1) + 1) / 2 * 255).permute(1, 2, 0).numpy()[:, :, ::-1]
+        r = r - cv2.GaussianBlur(r, (0, 0), 16) + cv2.GaussianBlur(crop.astype(np.float32), (0, 0), 16)
+
+        # Warp back into a box around the face only (keeps RAM small on big images).
+        Mi = cv2.invertAffineTransform(M)
+        box = cv2.transform(corners[None], Mi)[0]
+        x0, y0 = np.maximum(np.floor(box.min(0)).astype(int), 0)
+        x1, y1 = np.minimum(np.ceil(box.max(0)).astype(int), [ow, oh])
+        if x1 <= x0 or y1 <= y0:
+            continue
+        Mi = Mi.copy()
+        Mi[:, 2] -= (x0, y0)
+        rb = cv2.warpAffine(r, Mi, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR)
+        mb = cv2.warpAffine(mask, Mi, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR)[:, :, None]
+        roi = out[y0:y1, x0:x1].astype(np.float32)
+        out[y0:y1, x0:x1] = (mb * rb + (1 - mb) * roi).clip(0, 255).round().astype(np.uint8)
+    return out, len(found)
+
+
 def main():
     p = argparse.ArgumentParser(description="AI image upscaler (EDSR / FSRCNN / Real-ESRGAN)")
     p.add_argument("inputs", nargs="+", help="image files")
@@ -87,6 +156,8 @@ def main():
                    choices=["auto", "edsr", "fsrcnn", "realesrgan", "realesrgan-fast"])
     p.add_argument("--sharpen", default="auto", choices=["auto"] + list(SHARPEN),
                    help="unsharp mask after upscaling (auto: medium for EDSR/FSRCNN, light for Real-ESRGAN)")
+    p.add_argument("--faces", action="store_true",
+                   help="restore human faces with GFPGAN (needs setup.sh --faces)")
     p.add_argument("--out", default="out", help="output folder")
     p.add_argument("--width", type=int, help="exact output width (keeps ratio if height not set)")
     p.add_argument("--height", type=int, help="exact output height (keeps ratio if width not set)")
@@ -115,6 +186,16 @@ def main():
             sr.setModel(name, s)
             cache[key] = sr
         return cache[key]
+
+    face_tools = None
+    if a.faces:
+        if not faces_ready(a.models):
+            sys.exit("Face restoration not ready. Run: bash scripts/setup.sh --faces")
+        from spandrel import ModelLoader
+        fnet = ModelLoader().load_from_file(os.path.join(a.models, FACE_NET))
+        fnet.eval()
+        fdet = cv2.FaceDetectorYN.create(os.path.join(a.models, FACE_DET), "", (320, 320), 0.6, 0.3, 5000)
+        face_tools = (fnet, fdet)
 
     for f in a.inputs:
         im = Image.open(f)
@@ -149,6 +230,16 @@ def main():
         if alpha is not None:
             out.putalpha(alpha.resize(out.size, Image.LANCZOS))
 
+        nfaces = None
+        if face_tools:
+            res, nfaces = restore_faces(face_tools[0], face_tools[1], np.ascontiguousarray(rgb),
+                                        np.ascontiguousarray(np.array(out.convert("RGB"))[:, :, ::-1]))
+            if nfaces:
+                new = Image.fromarray(res[:, :, ::-1])
+                if out.mode == "RGBA":
+                    new.putalpha(out.getchannel("A"))
+                out = new
+
         if a.width or a.height:
             w = a.width or round(out.width * a.height / out.height)
             h = a.height or round(out.height * a.width / out.width)
@@ -163,7 +254,8 @@ def main():
         dst = os.path.join(a.out, f"{base}_x{a.scale}{ext}")
         kw = {"quality": 95} if ext.lower() in (".jpg", ".jpeg", ".webp") else {}
         out.save(dst, **kw)
-        print(f"{f}: {im.size} -> {out.size} [{name}, sharpen={level}] -> {dst}")
+        extra = "" if nfaces is None else f", faces={nfaces}"
+        print(f"{f}: {im.size} -> {out.size} [{name}, sharpen={level}{extra}] -> {dst}")
 
 
 if __name__ == "__main__":
