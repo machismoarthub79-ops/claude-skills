@@ -46,6 +46,7 @@ Or run the scripts yourself:
 
 ```bash
 bash skills/image-upscaler/scripts/setup.sh          # install deps + download models to ~/sr_models
+bash skills/image-upscaler/scripts/setup.sh --realesrgan   # optional: also add the free Real-ESRGAN models (adds fine detail)
 python3 skills/image-upscaler/scripts/upscale.py photo.png --scale 4 --out out
 ```
 
@@ -54,10 +55,10 @@ Options:
 | Flag | Default | Meaning |
 |------|---------|---------|
 | `--scale` | `4` | `2`, `3` or `4` |
-| `--model` | `auto` | `edsr` (best, slow), `fsrcnn` (fast), `auto` = EDSR up to 0.5 MP, FSRCNN above |
+| `--model` | `auto` | `realesrgan` (adds fine detail, best), `realesrgan-fast` (~15x faster), `edsr` (restores only, slow), `fsrcnn` (fast). `auto` = best model up to 0.5 MP, fast model above; uses Real-ESRGAN if installed, else EDSR/FSRCNN |
 | `--out` | `out` | output folder; files are named `<name>_x<scale>.<ext>` |
 | `--width` / `--height` | none | resize to an exact size after upscaling (keeps ratio if only one is set) |
-| `--sharpen` | `medium` | unsharp mask after upscaling: `none`, `light` (faces, noisy photos), `medium`, `strong` (text, line art, logos) |
+| `--sharpen` | `auto` | unsharp mask after upscaling: `none`, `light`, `medium`, `strong` (text, line art, logos). `auto` = `medium` for EDSR/FSRCNN, `light` for Real-ESRGAN (it is already crisp) |
 | `--models` | `~/sr_models` | folder holding the `.pb` model files |
 
 ### Sample
@@ -72,16 +73,25 @@ Same crop at each `--sharpen` level: `none` | `light` | `medium` | `strong`. `st
 
 ![Sharpen levels none, light, medium, strong](docs/image-upscaler/cat-sharpen-levels.jpg)
 
+### Adding fine detail (Real-ESRGAN)
+
+EDSR and FSRCNN only sharpen what is already in the photo. Real-ESRGAN is a free AI model that also paints in believable fine detail (fur strands, skin, fabric), so it looks much better on photos. Same 740x673 cat, left to right: EDSR + `medium`, `realesrgan-fast` (5 s), `realesrgan` (72 s):
+
+![EDSR vs Real-ESRGAN fast vs Real-ESRGAN](docs/image-upscaler/cat-models.jpg)
+
+Note: the added texture is invented, not recovered. Fine for looks, not for evidence, documents or ID photos. Real-ESRGAN runs on CPU, no credits and no API key. `setup.sh --realesrgan` installs PyTorch (about 4 GB of pip packages, because PyPI builds bundle CUDA) and two weight files (about 70 MB) from GitHub releases.
+
 ### Requirements
 
 - Python 3.9+
 - `opencv-contrib-python-headless<5` and `pillow` (installed by `setup.sh`). OpenCV 5.x can't load these model files.
-- Network access to `raw.githubusercontent.com` for the one-time model download (EDSR ~38 MB per scale).
+- Network access to `raw.githubusercontent.com` for the one-time model download (EDSR ~38 MB per scale). With `--realesrgan` also `github.com` release downloads and PyPI.
 
 ### Speed (CPU)
 
 - FSRCNN: a few seconds per image.
 - EDSR: about 4 minutes for an 840x560 image at 4x. Time grows with pixel count.
+- Real-ESRGAN: `realesrgan-fast` about 5 s and `realesrgan` about 72 s for 740x673 at 4x (4 cores). Big images are processed in tiles, so RAM stays flat.
 
 ### Credits
 

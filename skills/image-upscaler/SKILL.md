@@ -1,11 +1,13 @@
 ---
 name: image-upscaler
-description: Upscale and sharpen images (2x/3x/4x) attached in chat or from a folder on the user's computer, using AI super-resolution (EDSR / FSRCNN) plus an unsharp mask.
+description: Upscale and sharpen images (2x/3x/4x) attached in chat or from a folder on the user's computer, using free AI super-resolution (Real-ESRGAN adds fine detail; EDSR / FSRCNN fallback) plus an unsharp mask.
 ---
 
 # Image Upscaler
 
-Upscale one or many images with AI super-resolution (OpenCV dnn_superres: EDSR / FSRCNN), then sharpen them with an unsharp mask. Keep replies short.
+Upscale one or many images with free AI super-resolution, then sharpen with an unsharp mask. Keep replies short.
+- **Real-ESRGAN** (PyTorch): also adds believable fine detail (fur, skin, fabric). Best for photos.
+- **EDSR / FSRCNN** (OpenCV dnn_superres): restore only, no new detail. Lighter install, used when Real-ESRGAN is not set up.
 
 `SKILL_DIR` below means the folder this SKILL.md is in.
 
@@ -17,15 +19,18 @@ Upscale one or many images with AI super-resolution (OpenCV dnn_superres: EDSR /
 ## Defaults (ask only if the user gave nothing and it matters)
 - Scale: **4x** (also 2x, 3x).
 - Output format: same as input. PNG keeps transparency.
-- Model: auto. EDSR (best quality, slow on CPU) when input <= 0.5 MP; FSRCNN (fast) for bigger images. User can force `--model edsr|fsrcnn`.
-- Sharpen: **medium** by default, applied after upscaling (and after any exact resize). `--sharpen none|light|medium|strong`. Use `light` for faces/skin or noisy/JPEG-artifact images, `strong` for text, line art, screenshots, logos. `none` if the user asks for no sharpening.
+- Model: auto. If Real-ESRGAN is set up: `realesrgan` (best, ~70 s per 0.5 MP on CPU) when input <= 0.5 MP, `realesrgan-fast` (~5 s) for bigger. If not: EDSR (slow) <= 0.5 MP, FSRCNN (fast) above. User can force `--model realesrgan|realesrgan-fast|edsr|fsrcnn`.
+- "Add more detail / minor details / make it look real": use Real-ESRGAN (run setup with `--realesrgan` if needed). Tell the user the added texture is invented, so not for evidence, documents or ID photos.
+- Sharpen: `auto` by default = **medium** for EDSR/FSRCNN, **light** for Real-ESRGAN (already crisp), applied after upscaling and any exact resize. `--sharpen none|light|medium|strong`. Use `light` for faces/skin or noisy/JPEG-artifact images, `strong` for text, line art, screenshots, logos. `none` if the user asks for no sharpening.
 - Target size given instead of scale (e.g. "make it 4000px wide"): pick the smallest scale that reaches it, and pass `--width` / `--height` to Lanczos-resize to exact size.
 
 ## Setup (once per session)
 ```bash
 bash SKILL_DIR/scripts/setup.sh            # all scales, models in ~/sr_models
 bash SKILL_DIR/scripts/setup.sh ~/sr_models 4   # only the 4x models
+bash SKILL_DIR/scripts/setup.sh --realesrgan     # + free Real-ESRGAN (PyTorch ~4 GB pip, ~70 MB weights, a few min)
 ```
+Real-ESRGAN is opt-in because of the PyTorch size. Offer it in one line when the user wants more detail; do not install it silently. Everything is free, no API key.
 Notes: OpenCV 5.x breaks `readModel` for these .pb files, so setup pins `<5`. Models come from raw.githubusercontent.com (github.com/.../raw may be blocked in sandboxes). The script fails loudly on a tiny (blocked) download.
 
 ## Run
@@ -33,17 +38,19 @@ Notes: OpenCV 5.x breaks `readModel` for these .pb files, so setup pins `<5`. Mo
 python3 SKILL_DIR/scripts/upscale.py img1.png img2.jpg --scale 4 --out out
 python3 SKILL_DIR/scripts/upscale.py photo.jpg --scale 2 --width 4000 --out out
 python3 SKILL_DIR/scripts/upscale.py logo.png --scale 4 --sharpen strong --out out
+python3 SKILL_DIR/scripts/upscale.py cat.jpg --model realesrgan --out out    # adds fine detail
 ```
 Prints one line per image: `old size -> new size [model, sharpen=level] -> output path`.
 If the user says the result looks over-sharpened (halos, crunchy noise) rerun with a lower level; too soft, go one level up.
 
 ## Speed guide (CPU)
+- Real-ESRGAN (4 cores): `realesrgan-fast` ~5 s, `realesrgan` ~72 s for 740x673 at 4x. GAN models are native 4x; 2x/3x are resized down from that.
 - FSRCNN: a few seconds even for 2 MP input.
 - EDSR: ~25 s for 300x200 at 4x; ~4 min for 840x560 at 3x or 4x; grows with pixel count. Tell the user rough wait time first, run in the foreground with a long timeout (10 min).
 - Big image but user wants best quality: offer `--model edsr` with the wait estimate.
 
 ## Better quality option
-If a Runway connector is available (`upscale_image` tool) and the user wants the best result (photos, faces), offer it in one line: it costs Runway credits. Use it only if the user says yes.
+Real-ESRGAN is the free route for detail. Only if the user still wants more (e.g. human faces), and a Runway connector is available (`upscale_image` tool), offer it in one line: it costs Runway credits. Use it only if the user says yes.
 
 ## Deliver
 - Chat attachments: send the output files back to the user.
