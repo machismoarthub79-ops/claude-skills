@@ -113,12 +113,14 @@ def match_tone(restored, original, region, gamma=1.0):
     return cv2.cvtColor(r.clip(0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR).astype(np.float32)
 
 
-def restore_faces(net, detector, src_bgr, out_bgr, gamma=1.2):
+def restore_faces(net, detector, src_bgr, out_bgr, gamma=1.2, hair_detail=1.0):
     """Rebuild every face found in src_bgr (small original) inside out_bgr (upscaled).
 
     Per face: align to the 512x512 FFHQ template, run GFPGAN, match average brightness and colour
     to the original crop (no grey patch, not washed out), blend back with a soft skin-shaped mask.
-    Only a box around each face is touched. Returns (image, face_count).
+    Hair (rest of the head) only gets fine detail fused in: per pixel the stronger of the
+    upscaler's and GFPGAN's high frequencies, on the upscaler's own colour. hair_detail=0
+    leaves hair untouched. Only a box around each face is touched. Returns (image, face_count).
     """
     import torch
 
@@ -129,12 +131,21 @@ def restore_faces(net, detector, src_bgr, out_bgr, gamma=1.2):
     if found is None:
         return out_bgr, 0
 
-    # Skin area only (brows to chin): hair and background stay as the upscaler made them,
-    # because GFPGAN paints hair smooth and would leave a blurry band.
+    # Two zones in the aligned 512x512 crop:
+    #  - skin (brows to chin): full GFPGAN, tone matched to the original;
+    #  - rest of the head (hair): only GFPGAN's fine detail, on top of the upscaler's own
+    #    colour and tone. Using GFPGAN's hair outright would paint it smooth and leave a band.
+    skin = np.zeros((512, 512), np.float32)
+    cv2.ellipse(skin, (256, 318), (122, 150), 0, 0, 360, 1, -1)
+    mask_hard = skin > 0.5
+    skin = cv2.GaussianBlur(skin, (0, 0), 14)[:, :, None]
     mask = np.zeros((512, 512), np.float32)
-    cv2.ellipse(mask, (256, 318), (122, 150), 0, 0, 360, 1, -1)
-    mask_hard = mask > 0.5
-    mask = cv2.GaussianBlur(mask, (0, 0), 14)[:, :, None]
+    cv2.ellipse(mask, (256, 235), (205, 245), 0, 0, 360, 1, -1)
+    # Fade to zero at the crop border: the 512 crop often cuts the head off, which would
+    # otherwise leave a hard straight seam through the hair.
+    yy, xx = np.mgrid[0:512, 0:512]
+    edge = np.clip(np.minimum(np.minimum(xx, yy), np.minimum(511 - xx, 511 - yy)) / 56.0, 0, 1).astype(np.float32)
+    mask = np.maximum(cv2.GaussianBlur(mask, (0, 0), 20) * edge, skin[:, :, 0])[:, :, None]
     corners = np.array([[0, 0], [512, 0], [512, 512], [0, 512]], np.float32)
 
     out = out_bgr.copy()
@@ -148,7 +159,18 @@ def restore_faces(net, detector, src_bgr, out_bgr, gamma=1.2):
         with torch.inference_mode():
             y = net((x - 0.5) / 0.5)
         r = np.ascontiguousarray(((y[0].clamp(-1, 1) + 1) / 2 * 255).permute(1, 2, 0).numpy()[:, :, ::-1])
-        r = match_tone(r, crop, mask_hard, gamma)
+        r_skin = match_tone(r, crop, mask_hard, gamma)
+        if hair_detail > 0:
+            # Fuse fine detail: per pixel keep the stronger of the upscaler's and GFPGAN's
+            # high-frequency, on top of the upscaler's own colour and tone.
+            cf = crop.astype(np.float32)
+            lo = cv2.GaussianBlur(cf, (0, 0), 4)
+            hf_up, hf_gf = cf - lo, hair_detail * (r - cv2.GaussianBlur(r, (0, 0), 4))
+            r_hair = lo + np.where(np.abs(hf_gf) > np.abs(hf_up), hf_gf, hf_up)
+            r = skin * r_skin + (1 - skin) * r_hair
+            blend = mask
+        else:
+            r, blend = r_skin, skin
 
         # Warp back into a box around the face only (keeps RAM small on big images).
         Mi = cv2.invertAffineTransform(M)
@@ -160,7 +182,7 @@ def restore_faces(net, detector, src_bgr, out_bgr, gamma=1.2):
         Mi = Mi.copy()
         Mi[:, 2] -= (x0, y0)
         rb = cv2.warpAffine(r, Mi, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR)
-        mb = cv2.warpAffine(mask, Mi, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR)[:, :, None]
+        mb = cv2.warpAffine(blend, Mi, (x1 - x0, y1 - y0), flags=cv2.INTER_LINEAR)[:, :, None]
         roi = out[y0:y1, x0:x1].astype(np.float32)
         out[y0:y1, x0:x1] = (mb * rb + (1 - mb) * roi).clip(0, 255).round().astype(np.uint8)
     return out, len(found)
@@ -178,6 +200,8 @@ def main():
                    help="restore human faces with GFPGAN (needs setup.sh --faces)")
     p.add_argument("--face-gamma", type=float, default=1.2,
                    help="with --faces: roll off bright skin (1.0 = off, 1.2 default, higher = darker)")
+    p.add_argument("--hair-detail", type=float, default=1.0,
+                   help="with --faces: fine detail added to hair (1.0 default, 0 = skin only, up to ~2)")
     p.add_argument("--out", default="out", help="output folder")
     p.add_argument("--width", type=int, help="exact output width (keeps ratio if height not set)")
     p.add_argument("--height", type=int, help="exact output height (keeps ratio if width not set)")
@@ -254,7 +278,7 @@ def main():
         if face_tools:
             res, nfaces = restore_faces(face_tools[0], face_tools[1], np.ascontiguousarray(rgb),
                                         np.ascontiguousarray(np.array(out.convert("RGB"))[:, :, ::-1]),
-                                        a.face_gamma)
+                                        a.face_gamma, a.hair_detail)
             if nfaces:
                 new = Image.fromarray(res[:, :, ::-1])
                 if out.mode == "RGBA":
