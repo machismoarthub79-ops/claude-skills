@@ -98,12 +98,27 @@ def faces_ready(models_dir):
     return all(os.path.isfile(os.path.join(models_dir, f)) for f in (FACE_NET, FACE_DET))
 
 
-def restore_faces(net, detector, src_bgr, out_bgr):
+def match_tone(restored, original, region, gamma=1.0):
+    """Keep GFPGAN's own light and shade (contrast), but match the original's average
+    brightness and its colour. Copying the original's low-frequency tones instead flattens
+    the face and reads as washed out / overexposed. gamma > 1 then rolls off bright skin
+    (1.0 = leave as is); needed because GFPGAN never darkens an already bright face."""
+    r = cv2.cvtColor(restored.clip(0, 255).astype(np.uint8), cv2.COLOR_BGR2LAB).astype(np.float32)
+    o = cv2.cvtColor(original.clip(0, 255).astype(np.uint8), cv2.COLOR_BGR2LAB).astype(np.float32)
+    r[:, :, 0] += o[:, :, 0][region].mean() - r[:, :, 0][region].mean()  # same average brightness
+    for c in (1, 2):  # colour: original's low-frequency chroma + GFPGAN's fine chroma detail
+        r[:, :, c] = r[:, :, c] - cv2.GaussianBlur(r[:, :, c], (0, 0), 16) + cv2.GaussianBlur(o[:, :, c], (0, 0), 16)
+    if gamma != 1.0:
+        r[:, :, 0] = 255 * np.power(r[:, :, 0].clip(0, 255) / 255, gamma)
+    return cv2.cvtColor(r.clip(0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR).astype(np.float32)
+
+
+def restore_faces(net, detector, src_bgr, out_bgr, gamma=1.2):
     """Rebuild every face found in src_bgr (small original) inside out_bgr (upscaled).
 
-    Per face: align to the 512x512 FFHQ template, run GFPGAN, keep its detail but take the
-    low-frequency colour from the original crop (no grey patch), blend back with a soft
-    face-shaped mask. Only a box around each face is touched. Returns (image, face_count).
+    Per face: align to the 512x512 FFHQ template, run GFPGAN, match average brightness and colour
+    to the original crop (no grey patch, not washed out), blend back with a soft skin-shaped mask.
+    Only a box around each face is touched. Returns (image, face_count).
     """
     import torch
 
@@ -114,9 +129,12 @@ def restore_faces(net, detector, src_bgr, out_bgr):
     if found is None:
         return out_bgr, 0
 
+    # Skin area only (brows to chin): hair and background stay as the upscaler made them,
+    # because GFPGAN paints hair smooth and would leave a blurry band.
     mask = np.zeros((512, 512), np.float32)
-    cv2.ellipse(mask, (256, 282), (168, 215), 0, 0, 360, 1, -1)
-    mask = cv2.GaussianBlur(mask, (0, 0), 18)[:, :, None]
+    cv2.ellipse(mask, (256, 318), (122, 150), 0, 0, 360, 1, -1)
+    mask_hard = mask > 0.5
+    mask = cv2.GaussianBlur(mask, (0, 0), 14)[:, :, None]
     corners = np.array([[0, 0], [512, 0], [512, 512], [0, 512]], np.float32)
 
     out = out_bgr.copy()
@@ -129,8 +147,8 @@ def restore_faces(net, detector, src_bgr, out_bgr):
         x = torch.from_numpy(crop[:, :, ::-1].copy()).float().div(255).permute(2, 0, 1)[None]
         with torch.inference_mode():
             y = net((x - 0.5) / 0.5)
-        r = ((y[0].clamp(-1, 1) + 1) / 2 * 255).permute(1, 2, 0).numpy()[:, :, ::-1]
-        r = r - cv2.GaussianBlur(r, (0, 0), 16) + cv2.GaussianBlur(crop.astype(np.float32), (0, 0), 16)
+        r = np.ascontiguousarray(((y[0].clamp(-1, 1) + 1) / 2 * 255).permute(1, 2, 0).numpy()[:, :, ::-1])
+        r = match_tone(r, crop, mask_hard, gamma)
 
         # Warp back into a box around the face only (keeps RAM small on big images).
         Mi = cv2.invertAffineTransform(M)
@@ -158,6 +176,8 @@ def main():
                    help="unsharp mask after upscaling (auto: medium for EDSR/FSRCNN, light for Real-ESRGAN)")
     p.add_argument("--faces", action="store_true",
                    help="restore human faces with GFPGAN (needs setup.sh --faces)")
+    p.add_argument("--face-gamma", type=float, default=1.2,
+                   help="with --faces: roll off bright skin (1.0 = off, 1.2 default, higher = darker)")
     p.add_argument("--out", default="out", help="output folder")
     p.add_argument("--width", type=int, help="exact output width (keeps ratio if height not set)")
     p.add_argument("--height", type=int, help="exact output height (keeps ratio if width not set)")
@@ -233,7 +253,8 @@ def main():
         nfaces = None
         if face_tools:
             res, nfaces = restore_faces(face_tools[0], face_tools[1], np.ascontiguousarray(rgb),
-                                        np.ascontiguousarray(np.array(out.convert("RGB"))[:, :, ::-1]))
+                                        np.ascontiguousarray(np.array(out.convert("RGB"))[:, :, ::-1]),
+                                        a.face_gamma)
             if nfaces:
                 new = Image.fromarray(res[:, :, ::-1])
                 if out.mode == "RGBA":

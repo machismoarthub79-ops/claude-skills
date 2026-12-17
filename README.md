@@ -58,6 +58,7 @@ Options:
 | `--scale` | `4` | `2`, `3` or `4` |
 | `--model` | `auto` | `realesrgan` (adds fine detail, best), `realesrgan-fast` (~15x faster), `edsr` (restores only, slow), `fsrcnn` (fast). `auto` = best model up to 0.5 MP, fast model above; uses Real-ESRGAN if installed, else EDSR/FSRCNN |
 | `--faces` | off | find human faces and rebuild them with GFPGAN (eyes, teeth, skin). Needs `setup.sh --faces`. Prints `faces=N` per image |
+| `--face-gamma` | `1.2` | with `--faces`: roll off bright skin. `1.0` = off, higher = darker. Use it if faces look overexposed |
 | `--out` | `out` | output folder; files are named `<name>_x<scale>.<ext>` |
 | `--width` / `--height` | none | resize to an exact size after upscaling (keeps ratio if only one is set) |
 | `--sharpen` | `auto` | unsharp mask after upscaling: `none`, `light`, `medium`, `strong` (text, line art, logos). `auto` = `medium` for EDSR/FSRCNN, `light` for Real-ESRGAN (it is already crisp) |
@@ -85,7 +86,7 @@ Note: the added texture is invented, not recovered. Fine for looks, not for evid
 
 ### Face restoration (GFPGAN)
 
-Plain upscalers turn small or blurry faces into wax. `--faces` finds each human face (OpenCV YuNet detector), rebuilds it with the free GFPGAN v1.4 model, then blends it back into the upscaled image with the original colours. Images without faces are left exactly as they were. Left: Real-ESRGAN alone. Right: with `--faces` (test photo: 256x256 JPEG of a public-domain NASA portrait, 4x):
+Plain upscalers turn small or blurry faces into wax. `--faces` finds each human face (OpenCV YuNet detector), rebuilds it with the free GFPGAN v1.4 model, then blends only the skin area back into the upscaled image (hair and background stay as the upscaler made them) with the original average brightness and colour, plus a soft highlight roll-off so bright faces are not blown out. Images without faces are left exactly as they were. Left: Real-ESRGAN alone. Right: with `--faces` (test photo: 256x256 JPEG of a public-domain NASA portrait, 4x):
 
 ![Real-ESRGAN alone vs with --faces](docs/image-upscaler/face-before-after.jpg)
 
