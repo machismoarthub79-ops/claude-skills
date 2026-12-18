@@ -136,6 +136,27 @@ def match_tone(restored, original, region, exposure=0.0):
     return out.astype(np.float32)
 
 
+GFPGAN_MIN_SKIN_L = 185.0  # GFPGAN loses contrast below ~L150 and outputs flat grey below ~L100
+GFPGAN_MAX_GAIN = 8.0
+
+
+def skin_gain(img_bgr, region):
+    """Linear-light gain that lifts the skin average to what GFPGAN handles well (1.0 if already bright)."""
+    lin = _srgb_to_lin(img_bgr.astype(np.float32))
+
+    def mean_l(g):
+        lab = cv2.cvtColor(_lin_to_srgb(lin * g).astype(np.uint8), cv2.COLOR_BGR2LAB)
+        return float(lab[:, :, 0][region].mean())
+
+    if mean_l(1.0) >= GFPGAN_MIN_SKIN_L:
+        return 1.0
+    lo, hi = 1.0, GFPGAN_MAX_GAIN
+    for _ in range(14):  # bisection on the gain
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if mean_l(mid) < GFPGAN_MIN_SKIN_L else (lo, mid)
+    return (lo + hi) / 2
+
+
 def restore_faces(net, detector, src_bgr, out_bgr, exposure=-0.5, hair_detail=1.0):
     """Rebuild every face found in src_bgr (small original) inside out_bgr (upscaled).
 
@@ -186,10 +207,17 @@ def restore_faces(net, detector, src_bgr, out_bgr, exposure=-0.5, hair_detail=1.
         # soft bicubic input sent one eye sideways more often (tested on 6 degradations of a portrait).
         gin = cv2.warpAffine(src_bgr, M_src, (512, 512), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT101)
         gin = cv2.addWeighted(gin, 1.8, cv2.GaussianBlur(gin, (0, 0), 4), -0.8, 0)
+        # Darker faces: GFPGAN returns a flat grey face. Lift the face to a brightness it handles,
+        # run it, then take the lift back out in linear light so the original exposure returns.
+        gain = skin_gain(gin, mask_hard)
+        if gain > 1.0:
+            gin = _lin_to_srgb(_srgb_to_lin(gin.astype(np.float32)) * gain).astype(np.uint8)
         x = torch.from_numpy(gin[:, :, ::-1].copy()).float().div(255).permute(2, 0, 1)[None]
         with torch.inference_mode():
             y = net((x - 0.5) / 0.5)
         r = np.ascontiguousarray(((y[0].clamp(-1, 1) + 1) / 2 * 255).permute(1, 2, 0).numpy()[:, :, ::-1])
+        if gain > 1.0:
+            r = _lin_to_srgb(_srgb_to_lin(r.astype(np.float32)) / gain).astype(np.float32)
         r_skin = match_tone(r, crop, mask_hard, exposure)
         if hair_detail > 0:
             # Fuse fine detail in brightness only: per pixel keep the stronger of the upscaler's and
@@ -236,6 +264,9 @@ def main():
     p.add_argument("--face-exposure", type=float, default=-0.5,
                    help="with --faces: exposure of the restored skin in stops (default -0.5; 0 = as source, "
                         "-1 = darker). Contrast and colour are restored as it goes down")
+    p.add_argument("--face-confidence", type=float, default=0.75,
+                   help="with --faces: minimum detector score (0-1) to treat something as a face. Real faces "
+                        "scored 0.83+ in tests, a suit collar 0.63. Lower it if a real face is missed")
     p.add_argument("--hair-detail", type=float, default=1.0,
                    help="with --faces: fine detail added to hair (1.0 default, 0 = skin only, up to ~2)")
     p.add_argument("--out", default="out", help="output folder")
@@ -274,7 +305,7 @@ def main():
         from spandrel import ModelLoader
         fnet = ModelLoader().load_from_file(os.path.join(a.models, FACE_NET))
         fnet.eval()
-        fdet = cv2.FaceDetectorYN.create(os.path.join(a.models, FACE_DET), "", (320, 320), 0.6, 0.3, 5000)
+        fdet = cv2.FaceDetectorYN.create(os.path.join(a.models, FACE_DET), "", (320, 320), a.face_confidence, 0.3, 5000)
         face_tools = (fnet, fdet)
 
     for f in a.inputs:

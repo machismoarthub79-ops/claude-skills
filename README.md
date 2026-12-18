@@ -58,6 +58,7 @@ Options:
 | `--scale` | `4` | `2`, `3` or `4` |
 | `--model` | `auto` | `realesrgan` (adds fine detail, best), `realesrgan-fast` (~15x faster), `edsr` (restores only, slow), `fsrcnn` (fast). `auto` = best model up to 0.5 MP, fast model above; uses Real-ESRGAN if installed, else EDSR/FSRCNN |
 | `--faces` | off | find human faces and rebuild them with GFPGAN (eyes, teeth, skin). Needs `setup.sh --faces`. Prints `faces=N` per image |
+| `--face-confidence` | `0.75` | with `--faces`: minimum detector score to count as a face. Real faces scored 0.83+ in tests, a suit collar 0.63. Lower it if a real face is missed |
 | `--hair-detail` | `1.0` | with `--faces`: fine detail added to hair. `0` = skin only, up to about `2` = stronger |
 | `--face-exposure` | `-0.5` | with `--faces`: exposure of the restored skin in stops. `0` = as the source, `-1` = darker, positive = brighter. Contrast and colour are restored as it goes down, so skin does not turn ashy. Use it if faces look too bright or too dark |
 | `--out` | `out` | output folder; files are named `<name>_x<scale>.<ext>` |
@@ -96,7 +97,9 @@ bash skills/image-upscaler/scripts/setup.sh --faces        # PyTorch (shared wit
 python3 skills/image-upscaler/scripts/upscale.py portrait.jpg --scale 4 --faces --out out
 ```
 
-GFPGAN is given a sharpened crop of your original (not of the upscaled image), which kept both eyes looking the same way in my tests. Very small faces (under roughly 80 px wide in the source) are the weak spot: the eyes are only a few pixels, so the model guesses where they look, and one can still end up looking sideways. Use a larger source for those, or leave `--faces` off.
+GFPGAN is given a sharpened crop of your original (not of the upscaled image), which kept both eyes looking the same way in my tests. Dark or underexposed faces are lifted to a brightness GFPGAN handles (it outputs a flat grey face below roughly L 100) and then returned to the original exposure.
+
+**Known limits:** faces turned upside down or very sideways may not be detected (the face is then left as the upscaler made it). Very small faces (under roughly 80 px wide in the source) are the weak spot: the eyes are only a few pixels, so the model guesses where they look, and one can still end up looking sideways. Use a larger source for those, or leave `--faces` off.
 
 The rebuilt face is the model's best guess, so eyes, teeth and skin can differ from the real person. Fine for looks, not for ID photos, evidence or documents. Works with any `--model`. About 1-3 s per face on CPU.
 
