@@ -96,6 +96,8 @@ bash skills/image-upscaler/scripts/setup.sh --faces        # PyTorch (shared wit
 python3 skills/image-upscaler/scripts/upscale.py portrait.jpg --scale 4 --faces --out out
 ```
 
+GFPGAN is given a sharpened crop of your original (not of the upscaled image), which kept both eyes looking the same way in my tests. Very small faces (under roughly 80 px wide in the source) are the weak spot: the eyes are only a few pixels, so the model guesses where they look, and one can still end up looking sideways. Use a larger source for those, or leave `--faces` off.
+
 The rebuilt face is the model's best guess, so eyes, teeth and skin can differ from the real person. Fine for looks, not for ID photos, evidence or documents. Works with any `--model`. About 1-3 s per face on CPU.
 
 ### Requirements

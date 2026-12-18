@@ -182,7 +182,10 @@ def restore_faces(net, detector, src_bgr, out_bgr, exposure=-0.5, hair_detail=1.
         # distort tiny eyes and mouths, and GFPGAN would then "repair" a wrong face.
         M_src, _ = cv2.estimateAffinePartial2D(lm / np.array([ow / sw, oh / sh], np.float32), FACE_TEMPLATE,
                                                method=cv2.LMEDS)
-        gin = cv2.warpAffine(src_bgr, M_src, (512, 512), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT101)
+        # Lanczos + a little sharpening: GFPGAN guesses where tiny eyes look from this input, and a
+        # soft bicubic input sent one eye sideways more often (tested on 6 degradations of a portrait).
+        gin = cv2.warpAffine(src_bgr, M_src, (512, 512), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REFLECT101)
+        gin = cv2.addWeighted(gin, 1.8, cv2.GaussianBlur(gin, (0, 0), 4), -0.8, 0)
         x = torch.from_numpy(gin[:, :, ::-1].copy()).float().div(255).permute(2, 0, 1)[None]
         with torch.inference_mode():
             y = net((x - 0.5) / 0.5)
