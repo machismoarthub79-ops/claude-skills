@@ -98,22 +98,45 @@ def faces_ready(models_dir):
     return all(os.path.isfile(os.path.join(models_dir, f)) for f in (FACE_NET, FACE_DET))
 
 
-def match_tone(restored, original, region, gamma=1.0):
+def _srgb_to_lin(x):
+    x = x / 255.0
+    return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
+
+
+def _lin_to_srgb(l):
+    l = np.clip(l, 0, 1)
+    return 255 * np.where(l <= 0.0031308, 12.92 * l, 1.055 * l ** (1 / 2.4) - 0.055)
+
+
+def match_tone(restored, original, region, exposure=0.0):
     """Keep GFPGAN's own light and shade (contrast), but match the original's average
     brightness and its colour. Copying the original's low-frequency tones instead flattens
-    the face and reads as washed out / overexposed. gamma > 1 then rolls off bright skin
-    (1.0 = leave as is); needed because GFPGAN never darkens an already bright face."""
+    the face and reads as washed out.
+
+    exposure (stops, negative = darker): GFPGAN never darkens an already bright face, so bright
+    flash portraits stay overexposed. A real exposure drop in linear light fixes the brightness
+    but also lowers contrast and colour (skin turns ashy), so contrast and colour are restored
+    in proportion to how much was removed."""
     r = cv2.cvtColor(restored.clip(0, 255).astype(np.uint8), cv2.COLOR_BGR2LAB).astype(np.float32)
     o = cv2.cvtColor(original.clip(0, 255).astype(np.uint8), cv2.COLOR_BGR2LAB).astype(np.float32)
     r[:, :, 0] += o[:, :, 0][region].mean() - r[:, :, 0][region].mean()  # same average brightness
     for c in (1, 2):  # colour: original's low-frequency chroma + GFPGAN's fine chroma detail
         r[:, :, c] = r[:, :, c] - cv2.GaussianBlur(r[:, :, c], (0, 0), 16) + cv2.GaussianBlur(o[:, :, c], (0, 0), 16)
-    if gamma != 1.0:
-        r[:, :, 0] = 255 * np.power(r[:, :, 0].clip(0, 255) / 255, gamma)
-    return cv2.cvtColor(r.clip(0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR).astype(np.float32)
+    out = cv2.cvtColor(r.clip(0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR).astype(np.float32)
+    if exposure == 0.0:
+        return out
+    out = _lin_to_srgb(_srgb_to_lin(out) * 2.0 ** exposure)
+    darker = max(-exposure, 0.0)
+    if darker > 0:
+        lab = cv2.cvtColor(out.clip(0, 255).astype(np.uint8), cv2.COLOR_BGR2LAB).astype(np.float32)
+        mean = lab[:, :, 0][region].mean()
+        lab[:, :, 0] = mean + (lab[:, :, 0] - mean) * (1 + 0.5 * darker)   # contrast back
+        lab[:, :, 1:] = 128 + (lab[:, :, 1:] - 128) * (1 + 0.6 * darker)   # colour back
+        out = cv2.cvtColor(lab.clip(0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR)
+    return out.astype(np.float32)
 
 
-def restore_faces(net, detector, src_bgr, out_bgr, gamma=1.2, hair_detail=1.0):
+def restore_faces(net, detector, src_bgr, out_bgr, exposure=-0.5, hair_detail=1.0):
     """Rebuild every face found in src_bgr (small original) inside out_bgr (upscaled).
 
     Per face: align to the 512x512 FFHQ template, run GFPGAN on a crop of the original, match average brightness and colour
@@ -164,7 +187,7 @@ def restore_faces(net, detector, src_bgr, out_bgr, gamma=1.2, hair_detail=1.0):
         with torch.inference_mode():
             y = net((x - 0.5) / 0.5)
         r = np.ascontiguousarray(((y[0].clamp(-1, 1) + 1) / 2 * 255).permute(1, 2, 0).numpy()[:, :, ::-1])
-        r_skin = match_tone(r, crop, mask_hard, gamma)
+        r_skin = match_tone(r, crop, mask_hard, exposure)
         if hair_detail > 0:
             # Fuse fine detail in brightness only: per pixel keep the stronger of the upscaler's and
             # GFPGAN's high-frequency, on top of the upscaler's own colour. (Fusing colour detail
@@ -207,8 +230,9 @@ def main():
                    help="unsharp mask after upscaling (auto: medium for EDSR/FSRCNN, light for Real-ESRGAN)")
     p.add_argument("--faces", action="store_true",
                    help="restore human faces with GFPGAN (needs setup.sh --faces)")
-    p.add_argument("--face-gamma", type=float, default=1.2,
-                   help="with --faces: roll off bright skin (1.0 = off, 1.2 default, higher = darker)")
+    p.add_argument("--face-exposure", type=float, default=-0.5,
+                   help="with --faces: exposure of the restored skin in stops (default -0.5; 0 = as source, "
+                        "-1 = darker). Contrast and colour are restored as it goes down")
     p.add_argument("--hair-detail", type=float, default=1.0,
                    help="with --faces: fine detail added to hair (1.0 default, 0 = skin only, up to ~2)")
     p.add_argument("--out", default="out", help="output folder")
@@ -287,7 +311,7 @@ def main():
         if face_tools:
             res, nfaces = restore_faces(face_tools[0], face_tools[1], np.ascontiguousarray(rgb),
                                         np.ascontiguousarray(np.array(out.convert("RGB"))[:, :, ::-1]),
-                                        a.face_gamma, a.hair_detail)
+                                        a.face_exposure, a.hair_detail)
             if nfaces:
                 new = Image.fromarray(res[:, :, ::-1])
                 if out.mode == "RGBA":

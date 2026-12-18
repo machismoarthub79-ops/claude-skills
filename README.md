@@ -59,7 +59,7 @@ Options:
 | `--model` | `auto` | `realesrgan` (adds fine detail, best), `realesrgan-fast` (~15x faster), `edsr` (restores only, slow), `fsrcnn` (fast). `auto` = best model up to 0.5 MP, fast model above; uses Real-ESRGAN if installed, else EDSR/FSRCNN |
 | `--faces` | off | find human faces and rebuild them with GFPGAN (eyes, teeth, skin). Needs `setup.sh --faces`. Prints `faces=N` per image |
 | `--hair-detail` | `1.0` | with `--faces`: fine detail added to hair. `0` = skin only, up to about `2` = stronger |
-| `--face-gamma` | `1.2` | with `--faces`: roll off bright skin. `1.0` = off, higher = darker. Use it if faces look overexposed |
+| `--face-exposure` | `-0.5` | with `--faces`: exposure of the restored skin in stops. `0` = as the source, `-1` = darker, positive = brighter. Contrast and colour are restored as it goes down, so skin does not turn ashy. Use it if faces look too bright or too dark |
 | `--out` | `out` | output folder; files are named `<name>_x<scale>.<ext>` |
 | `--width` / `--height` | none | resize to an exact size after upscaling (keeps ratio if only one is set) |
 | `--sharpen` | `auto` | unsharp mask after upscaling: `none`, `light`, `medium`, `strong` (text, line art, logos). `auto` = `medium` for EDSR/FSRCNN, `light` for Real-ESRGAN (it is already crisp) |
@@ -87,7 +87,7 @@ Note: the added texture is invented, not recovered. Fine for looks, not for evid
 
 ### Face restoration (GFPGAN)
 
-Plain upscalers turn small or blurry faces into wax. `--faces` finds each human face (OpenCV YuNet detector), rebuilds it with the free GFPGAN v1.4 model, then blends it back in two zones. Skin gets the full GFPGAN result, matched to the original average brightness and colour, with a soft highlight roll-off so bright faces are not blown out. Hair only gets GFPGAN's fine strand detail fused into the upscaler's own hair (brightness detail only, per pixel the stronger of the two), so it keeps its colour and does not turn smooth, smeared or get coloured fringes. GFPGAN is fed a crop of your original image, not of the upscaled one, because GAN upscalers can distort tiny eyes and GFPGAN would then repair a wrong face. Images without faces are left exactly as they were. Left: `realesrgan` alone (note the distorted eyes). Right: with `--faces` (test photo: 256x256 JPEG of a public-domain NASA portrait, 4x):
+Plain upscalers turn small or blurry faces into wax. `--faces` finds each human face (OpenCV YuNet detector), rebuilds it with the free GFPGAN v1.4 model, then blends it back in two zones. Skin gets the full GFPGAN result, matched to the original average brightness and colour, with a half-stop exposure drop (plus restored contrast and colour) so bright flash portraits are not overexposed. Hair only gets GFPGAN's fine strand detail fused into the upscaler's own hair (brightness detail only, per pixel the stronger of the two), so it keeps its colour and does not turn smooth, smeared or get coloured fringes. GFPGAN is fed a crop of your original image, not of the upscaled one, because GAN upscalers can distort tiny eyes and GFPGAN would then repair a wrong face. Images without faces are left exactly as they were. Left: `realesrgan` alone (note the distorted eyes). Right: with `--faces` (test photo: 256x256 JPEG of a public-domain NASA portrait, 4x):
 
 ![Real-ESRGAN alone vs with --faces](docs/image-upscaler/face-before-after.jpg)
 
