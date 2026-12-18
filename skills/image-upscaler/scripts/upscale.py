@@ -116,7 +116,7 @@ def match_tone(restored, original, region, gamma=1.0):
 def restore_faces(net, detector, src_bgr, out_bgr, gamma=1.2, hair_detail=1.0):
     """Rebuild every face found in src_bgr (small original) inside out_bgr (upscaled).
 
-    Per face: align to the 512x512 FFHQ template, run GFPGAN, match average brightness and colour
+    Per face: align to the 512x512 FFHQ template, run GFPGAN on a crop of the original, match average brightness and colour
     to the original crop (no grey patch, not washed out), blend back with a soft skin-shaped mask.
     Hair (rest of the head) only gets fine detail fused in: per pixel the stronger of the
     upscaler's and GFPGAN's high frequencies, on the upscaler's own colour. hair_detail=0
@@ -155,18 +155,27 @@ def restore_faces(net, detector, src_bgr, out_bgr, gamma=1.2, hair_detail=1.0):
         if M is None:
             continue
         crop = cv2.warpAffine(out_bgr, M, (512, 512), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT101)
-        x = torch.from_numpy(crop[:, :, ::-1].copy()).float().div(255).permute(2, 0, 1)[None]
+        # GFPGAN gets a crop of the ORIGINAL image, not of the upscaled one: GAN upscalers can
+        # distort tiny eyes and mouths, and GFPGAN would then "repair" a wrong face.
+        M_src, _ = cv2.estimateAffinePartial2D(lm / np.array([ow / sw, oh / sh], np.float32), FACE_TEMPLATE,
+                                               method=cv2.LMEDS)
+        gin = cv2.warpAffine(src_bgr, M_src, (512, 512), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT101)
+        x = torch.from_numpy(gin[:, :, ::-1].copy()).float().div(255).permute(2, 0, 1)[None]
         with torch.inference_mode():
             y = net((x - 0.5) / 0.5)
         r = np.ascontiguousarray(((y[0].clamp(-1, 1) + 1) / 2 * 255).permute(1, 2, 0).numpy()[:, :, ::-1])
         r_skin = match_tone(r, crop, mask_hard, gamma)
         if hair_detail > 0:
-            # Fuse fine detail: per pixel keep the stronger of the upscaler's and GFPGAN's
-            # high-frequency, on top of the upscaler's own colour and tone.
-            cf = crop.astype(np.float32)
-            lo = cv2.GaussianBlur(cf, (0, 0), 4)
-            hf_up, hf_gf = cf - lo, hair_detail * (r - cv2.GaussianBlur(r, (0, 0), 4))
-            r_hair = lo + np.where(np.abs(hf_gf) > np.abs(hf_up), hf_gf, hf_up)
+            # Fuse fine detail in brightness only: per pixel keep the stronger of the upscaler's and
+            # GFPGAN's high-frequency, on top of the upscaler's own colour. (Fusing colour detail
+            # too leaves thin orange/blue lines along the strands.)
+            c_lab = cv2.cvtColor(crop.clip(0, 255).astype(np.uint8), cv2.COLOR_BGR2LAB).astype(np.float32)
+            g_lab = cv2.cvtColor(r.clip(0, 255).astype(np.uint8), cv2.COLOR_BGR2LAB).astype(np.float32)
+            lo = cv2.GaussianBlur(c_lab[:, :, 0], (0, 0), 4)
+            hf_up = c_lab[:, :, 0] - lo
+            hf_gf = hair_detail * (g_lab[:, :, 0] - cv2.GaussianBlur(g_lab[:, :, 0], (0, 0), 4))
+            c_lab[:, :, 0] = lo + np.where(np.abs(hf_gf) > np.abs(hf_up), hf_gf, hf_up)
+            r_hair = cv2.cvtColor(c_lab.clip(0, 255).astype(np.uint8), cv2.COLOR_LAB2BGR).astype(np.float32)
             r = skin * r_skin + (1 - skin) * r_hair
             blend = mask
         else:
